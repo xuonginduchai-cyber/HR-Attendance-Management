@@ -608,12 +608,15 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
         }
 
         if (record.leaveCode && record.leaveCode !== '-' && record.leaveCode !== '0') {
-          leaveDisplay = record.leaveCode;
-        } else if (record.status === 'leave_approved' || record.status === 'leave_unapproved') {
-          if (record.note && /P\b|phép/i.test(record.note)) leaveDisplay = 'P';
-          else if (record.note && /HL/i.test(record.note)) leaveDisplay = 'HL';
-          else if (record.note && /KP|không\s*lương/i.test(record.note)) leaveDisplay = 'KP';
-          else leaveDisplay = 'P';
+          leaveDisplay = record.leaveCode.trim();
+        } else if (record.status === 'leave_approved' || record.status === 'leave_unapproved' || record.status === 'holiday') {
+          const noteMatch = record.note?.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_]+)\)?/i);
+          if (noteMatch && noteMatch[1]) leaveDisplay = noteMatch[1].toUpperCase();
+          else if (record.note && /\bL\b|lễ/i.test(record.note)) leaveDisplay = 'L';
+          else if (record.note && /\bHL\b/i.test(record.note)) leaveDisplay = 'HL';
+          else if (record.note && /\bKP\b|không\s*lương|không\s*phép/i.test(record.note)) leaveDisplay = 'KP';
+          else if (record.note && /\bP\b|phép/i.test(record.note)) leaveDisplay = 'P';
+          else leaveDisplay = record.status === 'holiday' ? 'L' : 'P';
         }
       }
 
@@ -629,7 +632,19 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
         workHoursNum = Number(workRow.values[d]) || workHoursNum;
       }
       if (leaveRow && leaveRow.values[d] && leaveRow.values[d] !== '-' && leaveRow.values[d] !== '0') {
-        leaveDisplay = String(leaveRow.values[d]);
+        leaveDisplay = String(leaveRow.values[d]).trim();
+      }
+
+      // Chuẩn hóa ký hiệu nghỉ để luôn hiển thị gọn dạng Nghỉ (P), Nghỉ (L),...
+      if (leaveDisplay !== '-') {
+        const innerMatch = leaveDisplay.match(/^Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_]+)\)?$/i);
+        if (innerMatch && innerMatch[1]) {
+          leaveDisplay = innerMatch[1].toUpperCase();
+        } else if (/^nghỉ\s*phép$/i.test(leaveDisplay) || /^phép$/i.test(leaveDisplay)) {
+          leaveDisplay = 'P';
+        } else if (/^nghỉ\s*lễ$/i.test(leaveDisplay) || /^lễ$/i.test(leaveDisplay)) {
+          leaveDisplay = 'L';
+        }
       }
 
       const ot150 = Number(ot150Row?.values[d]) || 0;

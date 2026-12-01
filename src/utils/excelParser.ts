@@ -774,7 +774,7 @@ export const parseAndValidateRows = (
               status,
               lateMinutes: 0,
               earlyMinutes: 0,
-              note: parsed.leaveCode ? (parsed.leaveCode === 'P' ? 'Nghỉ phép (P)' : `Nghỉ: ${parsed.leaveCode}`) : (parsed.otHours > 0 ? `Tăng ca (+${parsed.otHours}h OT)` : ''),
+              note: parsed.leaveCode ? `Nghỉ (${parsed.leaveCode})` : (parsed.otHours > 0 ? `Tăng ca (+${parsed.otHours}h OT)` : ''),
               isValid: true,
               isNewEmployee: empRec.action === 'create',
               errors: [],
@@ -1073,7 +1073,7 @@ export const parseAndValidateRows = (
 
           let note = '';
           if (leaveCode) {
-            note = leaveCode === 'P' ? 'Nghỉ phép (P)' : `Nghỉ: ${leaveCode}`;
+            note = `Nghỉ (${leaveCode})`;
           } else if (status === 'late') {
             note = `Đi muộn ${lateMinutes} phút`;
           } else if (otHours > 0) {
@@ -1422,8 +1422,19 @@ export const buildMatrixFromAttendanceDaily = (
       if (rec.leaveCode && rec.leaveCode !== '-') {
         leaveValues[d] = rec.leaveCode;
         sumLeave += 1;
-      } else if (rec.status === 'leave_approved' || rec.status === 'leave_unapproved') {
-        leaveValues[d] = 'P';
+      } else if (rec.status === 'leave_approved' || rec.status === 'leave_unapproved' || rec.status === 'holiday') {
+        const noteMatch = rec.note?.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_]+)\)?/i);
+        leaveValues[d] = noteMatch?.[1]
+          ? noteMatch[1].toUpperCase()
+          : rec.status === 'holiday'
+          ? 'L'
+          : /\bKP\b|không\s*lương|không\s*phép/i.test(rec.note || '')
+          ? 'KP'
+          : /\bHL\b/i.test(rec.note || '')
+          ? 'HL'
+          : /\bL\b|lễ/i.test(rec.note || '')
+          ? 'L'
+          : 'P';
         sumLeave += 1;
       } else {
         leaveValues[d] = '-';
