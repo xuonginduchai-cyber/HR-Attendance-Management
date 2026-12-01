@@ -1485,11 +1485,11 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                                 if (isLeave) {
                                   mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ (${dItem.leaveDisplay})`;
                                 } else if (dItem.isWeekend) {
-                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ cuối tuần`;
+                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ ${dItem.dayFull}`;
                                 } else if (dItem.start !== '-') {
                                   mainDisplayText = `${dItem.dayNum}/${selectedMonth} - ${dItem.start} - (chưa ra)`;
                                 } else {
-                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Không có dữ liệu`;
+                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth}`;
                                 }
                               }
 
@@ -1572,11 +1572,6 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                                     {isLeave && (
                                       <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
                                         Nghỉ ({dItem.leaveDisplay})
-                                      </span>
-                                    )}
-                                    {!hasWorked && !isLeave && dItem.isWeekend && (
-                                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-medium bg-slate-100 text-slate-500 whitespace-nowrap">
-                                        Cuối tuần
                                       </span>
                                     )}
                                   </div>
