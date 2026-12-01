@@ -1468,7 +1468,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                               let mainDisplayText = `${dItem.dayNum}/${selectedMonth} - ${dItem.start} - ${dItem.stop}`;
                               if (!hasTime) {
                                 if (isLeave) {
-                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ phép (${dItem.leaveDisplay})`;
+                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ (${dItem.leaveDisplay})`;
                                 } else if (dItem.isWeekend) {
                                   mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ cuối tuần`;
                                 } else if (dItem.start !== '-') {
@@ -1556,7 +1556,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                                     )}
                                     {isLeave && (
                                       <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
-                                        Phép ({dItem.leaveDisplay})
+                                        Nghỉ ({dItem.leaveDisplay})
                                       </span>
                                     )}
                                     {!hasWorked && !isLeave && dItem.isWeekend && (
