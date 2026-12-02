@@ -1556,25 +1556,6 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                                       )}
                                     </div>
                                   </div>
-
-                                  {/* Right: Badges số giờ công & tăng ca */}
-                                  <div className="flex items-center gap-1.5 shrink-0">
-                                    {hasWorked && dItem.workHoursNum > 0 && (
-                                      <span className="px-2 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200 whitespace-nowrap">
-                                        {dItem.workHoursNum}h
-                                      </span>
-                                    )}
-                                    {hasWorked && dItem.otHours > 0 && (
-                                      <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded-lg text-[11px] font-mono font-bold bg-amber-50 text-amber-700 border border-amber-200 whitespace-nowrap">
-                                        +{dItem.otHours}h TC
-                                      </span>
-                                    )}
-                                    {isLeave && (
-                                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap">
-                                        Nghỉ ({dItem.leaveDisplay})
-                                      </span>
-                                    )}
-                                  </div>
                                 </div>
                               );
                             })}
