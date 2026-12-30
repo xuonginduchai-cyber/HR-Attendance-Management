@@ -650,7 +650,7 @@ export const ExcelImportPage: React.FC = () => {
             Kéo thả file Excel chấm công (.xlsx, .xls, .csv) vào đây
           </h3>
           <p className="text-xs text-slate-500 mt-1 max-w-xl mx-auto">
-            Hỗ trợ cả file danh sách theo dòng và file ma trận nhóm 9 dòng trích xuất từ máy chấm công (như file Công t10.xls). Chỉ lưu công cho nhân viên đã có trên hệ thống, không tự động thêm dữ liệu.
+            Hỗ trợ cả file danh sách theo dòng và file ma trận nhóm 9 dòng trích xuất từ máy chấm công (như file Công t10.xls). Lưu đầy đủ công cho tất cả nhân viên có trong file (kể cả mã nhân viên mới), không tự động sinh thêm bảng lương hay phép năm.
           </p>
 
           <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
@@ -1303,11 +1303,7 @@ export const ExcelImportPage: React.FC = () => {
                 </p>
                 <ul className="list-disc list-inside space-y-1 text-slate-600">
                   <li>
-                    Không tự động tạo thêm nhân viên mới ngoài danh bạ (bảo đảm an toàn dữ liệu).
-                  </li>
-                  <li>
-                    Đã cập nhật thông tin cho <strong>{postImportReport.updatedEmployeesCount}</strong>{' '}
-                    nhân viên đã có sẵn.
+                    Đã đồng bộ <strong>{postImportReport.newEmployeesCreatedCount}</strong> nhân viên mới có trong file và cập nhật <strong>{postImportReport.updatedEmployeesCount}</strong> nhân viên đã có sẵn.
                   </li>
                   <li>
                     Đã lưu và liên kết dữ liệu chấm công cho{' '}

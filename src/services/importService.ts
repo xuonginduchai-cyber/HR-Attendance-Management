@@ -189,40 +189,31 @@ export const importService = {
     let syncCreatedIds: string[] = [];
     let syncUpdatedIds: string[] = [];
     const syncErrors: string[] = [];
-    const existingIdSet = new Set<string>();
 
     if (isSupabaseConfigured) {
       try {
-        // KHÔNG TỰ ĐỘNG THÊM NHÂN VIÊN MỚI: Chỉ lấy danh sách nhân viên đã có sẵn trong bảng employees
-        const allEmpIds = allEmployeesList.map((e) => e.id);
-        for (let i = 0; i < allEmpIds.length; i += 100) {
-          const slice = allEmpIds.slice(i, i + 100);
-          const { data: dbEmps, error: checkErr } = await supabase
-            .from('employees')
-            .select('id')
-            .in('id', slice);
-
-          if (checkErr) {
-            console.warn('Lỗi kiểm tra nhân viên tồn tại:', checkErr);
-          }
-          (dbEmps || []).forEach((e: any) => existingIdSet.add(e.id.trim().toUpperCase()));
+        // Đảm bảo tất cả nhân viên có mặt trong file Excel (kể cả mã mới như V2103) tồn tại trong bảng employees
+        // để thỏa mãn khóa ngoại attendance_daily.employee_id và tra cứu được ngay trên trang Tra cứu
+        const ensureRes = await employeeService.ensureEmployeesExist(allEmployeesList);
+        syncCreatedIds = ensureRes.created;
+        if (ensureRes.errors.length > 0) {
+          syncErrors.push(...ensureRes.errors);
         }
 
         // Cập nhật thông tin cho các nhân viên đã có sẵn nếu có thay đổi họ tên, phòng ban
         if (toUpdate.length > 0) {
-          const validUpdates = toUpdate.filter((u) => existingIdSet.has(u.id.trim().toUpperCase()));
-          if (validUpdates.length > 0) {
-            const syncRes = await employeeService.batchSyncEmployees({ toCreate: [], toUpdate: validUpdates });
-            syncUpdatedIds = syncRes.updated;
-            if (syncRes.errors.length > 0) {
-              syncErrors.push(...syncRes.errors);
-            }
+          const syncRes = await employeeService.batchSyncEmployees({ toCreate: [], toUpdate });
+          syncUpdatedIds = syncRes.updated;
+          if (syncRes.errors.length > 0) {
+            syncErrors.push(...syncRes.errors);
           }
         }
       } catch (empSyncErr: any) {
-        console.warn('Lỗi kiểm tra nhân viên:', empSyncErr);
+        console.error('Lỗi đồng bộ danh sách nhân viên từ file Excel:', empSyncErr);
+        syncErrors.push(empSyncErr?.message || 'Lỗi đồng bộ nhân viên từ file Excel');
       }
     } else {
+      syncCreatedIds = toCreate.map((e) => e.id);
       syncUpdatedIds = toUpdate.map((e) => e.id);
     }
 
@@ -329,10 +320,8 @@ export const importService = {
           deduplicatedDailyMap.set(recordKey, record);
         });
 
-        // Chỉ lưu dữ liệu chấm công cho các nhân viên đã có sẵn trong hệ thống (KHÔNG tự động thêm nhân viên mới)
-        const dailyRecords = Array.from(deduplicatedDailyMap.values()).filter((r) =>
-          !isSupabaseConfigured || existingIdSet.size === 0 || existingIdSet.has(r.employee_id)
-        );
+        // Lưu đầy đủ 100% bản ghi chấm công của tất cả nhân viên có trong file Excel (không lọc bỏ mã mới)
+        const dailyRecords = Array.from(deduplicatedDailyMap.values());
 
         // Ghi dữ liệu chấm công theo các lô lớn (500 bản ghi) chạy song song (concurrency: 3)
         const CHUNK_SIZE = 500;

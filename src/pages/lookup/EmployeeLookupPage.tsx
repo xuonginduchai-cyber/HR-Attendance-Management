@@ -92,7 +92,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
         const parsed = JSON.parse(saved);
         if (parsed.month) return parsed.month;
       }
-    } catch {}
+    } catch { }
     return 10;
   });
   const [selectedYear, setSelectedYear] = useState<number>(() => {
@@ -102,7 +102,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
         const parsed = JSON.parse(saved);
         if (parsed.year) return parsed.year;
       }
-    } catch {}
+    } catch { }
     return 2026;
   });
   const [attendanceSubTab, setAttendanceSubTab] = useState<'compact' | 'detailed'>('compact');
@@ -161,7 +161,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
     try {
       const saved = localStorage.getItem('hr_last_imported_period');
       if (saved) return;
-    } catch {}
+    } catch { }
 
     const matList = Object.values(importedMatrices);
     if (matList.length > 0) {
@@ -320,7 +320,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
           performSearch(searchedEmployeeId, selectedMonth, selectedYear);
         }
       };
-    } catch {}
+    } catch { }
 
     const handleStorage = (e: StorageEvent) => {
       if (e.key === 'hr_data_sync_trigger' || e.key?.startsWith('hr_')) {
@@ -384,11 +384,11 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
   const payrollData: PayrollRecord | undefined =
     rpcResult !== null
       ? (rpcResult?.payrollSummary !== undefined && Number(rpcResult.payrollSummary.month) === Number(selectedMonth) && Number(rpcResult.payrollSummary.year) === Number(selectedYear)
-          ? rpcResult.payrollSummary
-          : undefined)
+        ? rpcResult.payrollSummary
+        : undefined)
       : currentEmployee
-      ? getPayrollByEmployee(currentEmployee.id, selectedMonth, selectedYear)
-      : undefined;
+        ? getPayrollByEmployee(currentEmployee.id, selectedMonth, selectedYear)
+        : undefined;
 
   const leaveBalance: LeaveBalance | undefined =
     rpcResult !== null
@@ -610,13 +610,20 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
         if (record.leaveCode && record.leaveCode !== '-' && record.leaveCode !== '0') {
           leaveDisplay = record.leaveCode.trim();
         } else if (record.status === 'leave_approved' || record.status === 'leave_unapproved' || record.status === 'holiday') {
-          const noteMatch = record.note?.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_]+)\)?/i);
+          const noteMatch = record.note?.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?/i);
           if (noteMatch && noteMatch[1]) leaveDisplay = noteMatch[1].toUpperCase();
+          else if (record.note && /\b(P\/2|HL\/2|KP\/2)\b/i.test(record.note)) {
+            const halfMatch = record.note.match(/\b(P\/2|HL\/2|KP\/2)\b/i);
+            leaveDisplay = halfMatch ? halfMatch[1].toUpperCase() : 'P/2';
+          }
           else if (record.note && /\bL\b|lễ/i.test(record.note)) leaveDisplay = 'L';
           else if (record.note && /\bHL\b/i.test(record.note)) leaveDisplay = 'HL';
           else if (record.note && /\bKP\b|không\s*lương|không\s*phép/i.test(record.note)) leaveDisplay = 'KP';
           else if (record.note && /\bP\b|phép/i.test(record.note)) leaveDisplay = 'P';
           else leaveDisplay = record.status === 'holiday' ? 'L' : 'P';
+        } else if (record.note && /Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?/i.test(record.note)) {
+          const noteMatch = record.note.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?/i);
+          if (noteMatch && noteMatch[1]) leaveDisplay = noteMatch[1].toUpperCase();
         }
       }
 
@@ -635,15 +642,17 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
         leaveDisplay = String(leaveRow.values[d]).trim();
       }
 
-      // Chuẩn hóa ký hiệu nghỉ để luôn hiển thị gọn dạng Nghỉ (P), Nghỉ (L),...
+      // Chuẩn hóa ký hiệu nghỉ để luôn hiển thị gọn dạng Nghỉ (P), Nghỉ (L), Nghỉ (P/2),...
       if (leaveDisplay !== '-') {
-        const innerMatch = leaveDisplay.match(/^Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_]+)\)?$/i);
+        const innerMatch = leaveDisplay.match(/^Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?$/i);
         if (innerMatch && innerMatch[1]) {
           leaveDisplay = innerMatch[1].toUpperCase();
         } else if (/^nghỉ\s*phép$/i.test(leaveDisplay) || /^phép$/i.test(leaveDisplay)) {
           leaveDisplay = 'P';
         } else if (/^nghỉ\s*lễ$/i.test(leaveDisplay) || /^lễ$/i.test(leaveDisplay)) {
           leaveDisplay = 'L';
+        } else if (/^[a-z]{1,4}\/\d+(?:[.,]\d+)?$/i.test(leaveDisplay)) {
+          leaveDisplay = leaveDisplay.toUpperCase();
         }
       }
 
@@ -904,11 +913,10 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                   <button
                     type="button"
                     onClick={() => setCategory('attendance')}
-                    className={`py-3 px-4 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer ${
-                      category === 'attendance'
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-500/20'
-                        : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
-                    }`}
+                    className={`py-3 px-4 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer ${category === 'attendance'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-500/20'
+                      : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+                      }`}
                   >
                     <Clock className={`w-5 h-5 ${category === 'attendance' ? 'text-indigo-200' : 'text-indigo-600'}`} />
                     <span>Check Công</span>
@@ -923,11 +931,10 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                         performSearch(searchedEmployeeId, selectedMonth, selectedYear, 'payroll');
                       }
                     }}
-                    className={`py-3 px-4 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer ${
-                      category === 'payroll'
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-500/20'
-                        : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
-                    }`}
+                    className={`py-3 px-4 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer ${category === 'payroll'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-500/20'
+                      : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+                      }`}
                   >
                     <CreditCard className={`w-5 h-5 ${category === 'payroll' ? 'text-amber-200' : 'text-amber-600'}`} />
                     <span className="flex items-center gap-1.5">
@@ -945,11 +952,10 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                         performSearch(searchedEmployeeId, selectedMonth, selectedYear, 'leave');
                       }
                     }}
-                    className={`py-3 px-4 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer ${
-                      category === 'leave'
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-500/20'
-                        : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
-                    }`}
+                    className={`py-3 px-4 rounded-xl text-sm sm:text-base font-black flex items-center justify-center gap-2.5 transition-all shadow-xs cursor-pointer ${category === 'leave'
+                      ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-2 ring-indigo-500/20'
+                      : 'bg-slate-100 hover:bg-slate-200/80 text-slate-700'
+                      }`}
                   >
                     <Coffee className={`w-5 h-5 ${category === 'leave' ? 'text-emerald-200' : 'text-emerald-600'}`} />
                     <span>Tra Phép</span>
@@ -1042,8 +1048,8 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                       {remainingLockout > 0
                         ? `Khóa (${remainingLockout}s)`
                         : isSearching
-                        ? 'Đang kiểm tra...'
-                        : 'Tra Cứu Dữ Liệu'}
+                          ? 'Đang kiểm tra...'
+                          : 'Tra Cứu Dữ Liệu'}
                     </span>
                   </button>
                 </div>
@@ -1150,19 +1156,18 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                     </span>
                     {/* Trạng thái hợp đồng: Thử việc / Chính thức */}
                     <span
-                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${
-                        currentEmployee.status === 'probation'
-                          ? 'bg-amber-100 text-amber-800 border border-amber-300'
-                          : currentEmployee.status === 'active'
+                      className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${currentEmployee.status === 'probation'
+                        ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                        : currentEmployee.status === 'active'
                           ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                           : 'bg-slate-100 text-slate-600 border border-slate-200'
-                      }`}
+                        }`}
                     >
                       {currentEmployee.status === 'probation'
                         ? 'Thử việc'
                         : currentEmployee.status === 'active'
-                        ? 'Chính thức'
-                        : 'Đã nghỉ việc'}
+                          ? 'Chính thức'
+                          : 'Đã nghỉ việc'}
                     </span>
                     <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">
                       Kỳ: Tháng {selectedMonth}/{selectedYear}
@@ -1388,11 +1393,10 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                       <button
                         type="button"
                         onClick={() => setAttendanceSubTab('compact')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                          attendanceSubTab === 'compact'
-                            ? 'bg-white text-indigo-700 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                        }`}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${attendanceSubTab === 'compact'
+                          ? 'bg-white text-indigo-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                          }`}
                       >
                         <List className="w-3.5 h-3.5" />
                         <span>Xem Rút Gọn (Mobile)</span>
@@ -1400,11 +1404,10 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                       <button
                         type="button"
                         onClick={() => setAttendanceSubTab('detailed')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                          attendanceSubTab === 'detailed'
-                            ? 'bg-white text-indigo-700 shadow-xs'
-                            : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
-                        }`}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${attendanceSubTab === 'detailed'
+                          ? 'bg-white text-indigo-700 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
+                          }`}
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
                         <span>Bảng Chi Tiết (Excel)</span>
@@ -1481,8 +1484,12 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
 
                               // Chuỗi hiển thị chính dạng chuẩn: 1/10 - 08:00 - 17:00
                               let mainDisplayText = `${dItem.dayNum}/${selectedMonth} - ${dItem.start} - ${dItem.stop}`;
-                              if (!hasTime) {
-                                if (isLeave) {
+                              if (hasTime && isLeave) {
+                                mainDisplayText = `${dItem.dayNum}/${selectedMonth} - ${dItem.start} - ${dItem.stop} - Nghỉ (${dItem.leaveDisplay})`;
+                              } else if (!hasTime) {
+                                if (isLeave && dItem.start !== '-') {
+                                  mainDisplayText = `${dItem.dayNum}/${selectedMonth} - ${dItem.start} - (chưa ra) - Nghỉ (${dItem.leaveDisplay})`;
+                                } else if (isLeave) {
                                   mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ (${dItem.leaveDisplay})`;
                                 } else if (dItem.isWeekend) {
                                   mainDisplayText = `${dItem.dayNum}/${selectedMonth} - Nghỉ ${dItem.dayFull}`;
@@ -1496,26 +1503,24 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                               return (
                                 <div
                                   key={dItem.day}
-                                  className={`p-3 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5 transition ${
-                                    dItem.isWeekend && !hasWorked
-                                      ? 'bg-slate-50/70'
-                                      : isLeave
+                                  className={`p-3 sm:px-4 sm:py-3 flex items-center justify-between gap-2.5 transition ${dItem.isWeekend && !hasWorked
+                                    ? 'bg-slate-50/70'
+                                    : isLeave
                                       ? 'bg-amber-50/30'
                                       : 'hover:bg-indigo-50/20'
-                                  }`}
+                                    }`}
                                 >
                                   {/* Left: Icon & Dòng hiển thị ngày giờ */}
                                   <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
                                     <div
-                                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-bold ${
-                                        hasWorked
-                                          ? 'bg-emerald-100 text-emerald-700'
-                                          : isLeave
+                                      className={`w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center shrink-0 text-xs font-bold ${hasWorked
+                                        ? 'bg-emerald-100 text-emerald-700'
+                                        : isLeave
                                           ? 'bg-amber-100 text-amber-700'
                                           : dItem.isWeekend
-                                          ? 'bg-slate-200 text-slate-500'
-                                          : 'bg-slate-100 text-slate-400'
-                                      }`}
+                                            ? 'bg-slate-200 text-slate-500'
+                                            : 'bg-slate-100 text-slate-400'
+                                        }`}
                                     >
                                       {hasWorked ? (
                                         <Clock className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
@@ -1534,11 +1539,10 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                                         </span>
                                         {/* Nhãn Thứ / Chủ Nhật */}
                                         <span
-                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
-                                            dItem.isWeekend
-                                              ? 'bg-rose-50 text-rose-700 border border-rose-200'
-                                              : 'bg-slate-100 text-slate-600'
-                                          }`}
+                                          className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${dItem.isWeekend
+                                            ? 'bg-rose-50 text-rose-700 border border-rose-200'
+                                            : 'bg-slate-100 text-slate-600'
+                                            }`}
                                         >
                                           {dItem.dayFull}
                                         </span>
@@ -1832,7 +1836,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                                 width: `${Math.round(
                                   (payrollData.netSalary /
                                     Math.max(1, payrollData.baseSalary + payrollData.allowance + payrollData.bonus + payrollData.overtimePay)) *
-                                    100
+                                  100
                                 )}%`,
                               }}
                               title="Thực lĩnh (NET)"

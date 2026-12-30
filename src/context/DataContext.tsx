@@ -1437,28 +1437,89 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     employeesSyncList: EmployeeSyncRecord[];
     matrices?: EmployeeAttendanceMatrix[];
   }): Promise<ImportExecutionResult> => {
-    // 1. Chỉ cập nhật thông tin nhân viên đã có sẵn nếu có thay đổi (KHÔNG tự động thêm nhân viên mới)
+    // 1. Đồng bộ thông tin nhân viên có mặt trong file Excel vừa nạp (tạo mã mới từ file hoặc cập nhật thông tin thay đổi;
+    //    KHÔNG tự động sinh thêm bảng lương hay số dư phép năm)
+    const empMetaMap = new Map<string, Employee>();
+    employees.forEach((e) => empMetaMap.set(e.id.trim().toUpperCase(), e));
+
     setEmployees((prev) => {
-      const updateMap = new Map(
-        params.employeesSyncList
-          .filter((e) => e.action === 'update')
-          .map((u) => [u.id.trim().toUpperCase(), u])
-      );
-      if (updateMap.size === 0) return prev;
-      const updatedPrev = prev.map((emp) => {
-        const upd = updateMap.get(emp.id.trim().toUpperCase());
-        if (upd) {
-          return {
-            ...emp,
-            fullName: upd.fullName || emp.fullName,
-            department: (upd.department || emp.department) as any,
-            startDate: upd.startDate || emp.startDate,
-          };
+      const nextMap = new Map<string, Employee>();
+      prev.forEach((e) => nextMap.set(e.id.trim().toUpperCase(), e));
+      let changed = false;
+
+      params.employeesSyncList.forEach((syncRec) => {
+        const cleanId = syncRec.id.trim().toUpperCase();
+        if (!cleanId) return;
+        const existing = nextMap.get(cleanId);
+        if (existing) {
+          if (syncRec.action === 'update') {
+            nextMap.set(cleanId, {
+              ...existing,
+              fullName: syncRec.fullName || existing.fullName,
+              department: (syncRec.department || existing.department) as any,
+              startDate: syncRec.startDate || existing.startDate,
+            });
+            changed = true;
+          }
+        } else {
+          nextMap.set(cleanId, {
+            id: cleanId,
+            fullName: syncRec.fullName?.trim() || cleanId,
+            email: `${cleanId.toLowerCase().replace(/[^a-z0-9]/g, '') || 'nv'}@congtyviet.com`,
+            phone: '',
+            department: (syncRec.department?.trim() || 'Phòng Kỹ thuật') as any,
+            position: 'Nhân viên',
+            startDate: syncRec.startDate || `${params.year}-${String(params.month).padStart(2, '0')}-01`,
+            status: 'active',
+            baseSalary: 12000000,
+            allowance: 1500000,
+          });
+          changed = true;
         }
-        return emp;
       });
-      saveToStorage('hr_employees', updatedPrev);
-      return updatedPrev;
+
+      // Dự phòng nếu có mã nhân viên trong validRows/matrices chưa có trong employeesSyncList
+      params.validRows.forEach((r) => {
+        const cleanId = r.employeeId.trim().toUpperCase();
+        if (cleanId && !nextMap.has(cleanId)) {
+          nextMap.set(cleanId, {
+            id: cleanId,
+            fullName: r.fullName?.trim() || cleanId,
+            email: `${cleanId.toLowerCase().replace(/[^a-z0-9]/g, '') || 'nv'}@congtyviet.com`,
+            phone: '',
+            department: (r.department?.trim() || 'Phòng Kỹ thuật') as any,
+            position: 'Nhân viên',
+            startDate: r.startDate || `${params.year}-${String(params.month).padStart(2, '0')}-01`,
+            status: 'active',
+            baseSalary: 12000000,
+            allowance: 1500000,
+          });
+          changed = true;
+        }
+      });
+
+      if (!changed) return prev;
+      const updatedList = Array.from(nextMap.values());
+      saveToStorage('hr_employees', updatedList);
+      return updatedList;
+    });
+
+    params.employeesSyncList.forEach((syncRec) => {
+      const cleanId = syncRec.id.trim().toUpperCase();
+      if (cleanId && !empMetaMap.has(cleanId)) {
+        empMetaMap.set(cleanId, {
+          id: cleanId,
+          fullName: syncRec.fullName?.trim() || cleanId,
+          email: `${cleanId.toLowerCase().replace(/[^a-z0-9]/g, '') || 'nv'}@congtyviet.com`,
+          phone: '',
+          department: (syncRec.department?.trim() || 'Phòng Kỹ thuật') as any,
+          position: 'Nhân viên',
+          startDate: syncRec.startDate || `${params.year}-${String(params.month).padStart(2, '0')}-01`,
+          status: 'active',
+          baseSalary: 12000000,
+          allowance: 1500000,
+        });
+      }
     });
 
     // 2. Cập nhật dữ liệu chấm công chi tiết bảo toàn 100% trường dữ liệu
@@ -1512,7 +1573,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const key = `${empId}_${Number(params.month)}_${Number(params.year)}`;
         if (!next[key]) {
           const empRows = newAttendance.filter((a) => a.employeeId === empId);
-          const empMeta = employees.find((e) => e.id.trim().toUpperCase() === empId);
+          const empMeta = empMetaMap.get(empId);
           if (empMeta) {
             next[key] = buildMatrixFromAttendanceDaily(empMeta, empRows, Number(params.month), Number(params.year));
           }

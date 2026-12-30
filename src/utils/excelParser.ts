@@ -379,8 +379,21 @@ export const parseCompactDayCell = (
     };
   }
 
-  // 4. Ký hiệu nghỉ phép: P (phép), KP (không phép), CT (công tác), L (lễ), F (off), RO (nghỉ ca)
-  if (/^[A-Za-z0-9_]{1,6}$/.test(str)) {
+  // 3b. Dạng làm nửa ngày kết hợp ký hiệu nghỉ: "4+P/2", "4 + P/2", "4-P/2"
+  const workLeaveCombo = str.match(/^(\d+(?:[.,]\d+)?)\s*[+,/;-]\s*([A-Za-z]{1,4}(?:\/\d+(?:[.,]\d+)?)?)$/i);
+  if (workLeaveCombo && !/^(h|giờ)$/i.test(workLeaveCombo[2])) {
+    const hours = parseFloat(workLeaveCombo[1].replace(',', '.'));
+    return {
+      workHours: Math.min(hours, 24),
+      checkIn: null,
+      checkOut: null,
+      leaveCode: workLeaveCombo[2].toUpperCase(),
+      otHours: 0,
+    };
+  }
+
+  // 4. Ký hiệu nghỉ phép: P (phép), P/2 (nửa phép), KP (không phép), CT (công tác), L (lễ), F (off), RO (nghỉ ca)
+  if (/^[A-Za-z0-9_./-]{1,10}$/.test(str)) {
     const upper = str.toUpperCase();
     if (upper === 'X') {
       return { workHours: 8, checkIn: '08:00', checkOut: '17:30', leaveCode: null, otHours: 0 };
@@ -1423,11 +1436,13 @@ export const buildMatrixFromAttendanceDaily = (
         leaveValues[d] = rec.leaveCode;
         sumLeave += 1;
       } else if (rec.status === 'leave_approved' || rec.status === 'leave_unapproved' || rec.status === 'holiday') {
-        const noteMatch = rec.note?.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_]+)\)?/i);
+        const noteMatch = rec.note?.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?/i);
         leaveValues[d] = noteMatch?.[1]
           ? noteMatch[1].toUpperCase()
           : rec.status === 'holiday'
           ? 'L'
+          : /\b(P\/2|HL\/2|KP\/2)\b/i.test(rec.note || '')
+          ? (rec.note!.match(/\b(P\/2|HL\/2|KP\/2)\b/i)![1].toUpperCase())
           : /\bKP\b|không\s*lương|không\s*phép/i.test(rec.note || '')
           ? 'KP'
           : /\bHL\b/i.test(rec.note || '')
@@ -1436,6 +1451,10 @@ export const buildMatrixFromAttendanceDaily = (
           ? 'L'
           : 'P';
         sumLeave += 1;
+      } else if (rec.note && /Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?/i.test(rec.note)) {
+        const noteMatch = rec.note.match(/Nghỉ(?:\s*phép)?\s*[:(]\s*([A-Za-z0-9_./-]+)\)?/i);
+        leaveValues[d] = noteMatch?.[1] ? noteMatch[1].toUpperCase() : '-';
+        if (leaveValues[d] !== '-') sumLeave += 1;
       } else {
         leaveValues[d] = '-';
       }

@@ -8,18 +8,29 @@ export const employeeService = {
   async getEmployees(): Promise<Employee[]> {
     if (!isSupabaseConfigured) return [];
 
-    const { data, error } = await supabase
-      .from('employees')
-      .select('*')
-      .order('id', { ascending: true })
-      .limit(10000);
+    // Phân trang theo lô 1000 bản ghi để vượt qua giới hạn max_rows = 1000 của PostgREST
+    const allRows: any[] = [];
+    let from = 0;
+    const pageSize = 1000;
+    while (true) {
+      const { data, error } = await supabase
+        .from('employees')
+        .select('*')
+        .order('id', { ascending: true })
+        .range(from, from + pageSize - 1);
 
-    if (error) {
-      console.error('Lỗi khi tải danh sách nhân viên từ Supabase:', error);
-      throw error;
+      if (error) {
+        console.error('Lỗi khi tải danh sách nhân viên từ Supabase:', error);
+        throw error;
+      }
+
+      if (!data || data.length === 0) break;
+      allRows.push(...data);
+      if (data.length < pageSize) break;
+      from += pageSize;
     }
 
-    return (data || []).map((row: any) => ({
+    return allRows.map((row: any) => ({
       id: row.id,
       fullName: row.full_name,
       email: row.email,
@@ -304,6 +315,10 @@ export const employeeService = {
           const safeEmpId = emp.id.toLowerCase().replace(/[^a-z0-9]/g, '') || `nv${Date.now()}`;
           const email = `${safeEmpId}@congtyviet.com`;
 
+          const validStartDate = emp.startDate && /^\d{4}-\d{2}-\d{2}$/.test(emp.startDate.trim())
+            ? emp.startDate.trim()
+            : nowIso.substring(0, 10);
+
           return {
             id: emp.id,
             full_name: emp.fullName || emp.id,
@@ -311,7 +326,7 @@ export const employeeService = {
             department_id: deptId,
             department_name: emp.department || 'Phòng Kỹ thuật',
             position: emp.position || 'Nhân viên',
-            start_date: emp.startDate || nowIso.substring(0, 10),
+            start_date: validStartDate,
             status: 'active',
             base_salary: 12000000,
             allowance: 1500000,
