@@ -999,6 +999,11 @@ export const AttendanceManagementPage: React.FC = () => {
         matrices: parseResult.matrices,
       });
 
+      if (!importRes.success) {
+        setFileValidationError(importRes.message || 'Không thể lưu dữ liệu chấm công vào Supabase.');
+        return;
+      }
+
       // Cập nhật selectedMonth & selectedYear trên giao diện chính sang kỳ vừa nạp
       setSelectedMonth(importMonth);
       setSelectedYear(importYear);
