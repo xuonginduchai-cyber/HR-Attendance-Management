@@ -88,4 +88,17 @@ export const getAvailableAttendanceYears = (): number[] => {
   return years;
 };
 
+/**
+ * Tự động xác định kỳ công mặc định trên trang chính tra cứu (luôn lùi về tháng trước):
+ * Ví dụ: Tháng 1/2027 -> Tháng 12/2026; Tháng 2/2027 -> Tháng 1/2027...
+ */
+export const getDefaultLookupPeriod = (now: Date = new Date()): { month: number; year: number } => {
+  const currentMonth = now.getMonth() + 1;
+  const currentYear = now.getFullYear();
+  if (currentMonth === 1) {
+    return { month: 12, year: Math.max(2026, currentYear - 1) };
+  }
+  return { month: currentMonth - 1, year: Math.max(2026, currentYear) };
+};
+
 

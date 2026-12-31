@@ -40,7 +40,7 @@ import { Card } from '../../components/common/Card';
 import { Modal } from '../../components/common/Modal';
 import { AttendanceBadge, LeaveRequestBadge, PaymentStatusBadge } from '../../components/common/Badge';
 import { AttendanceMatrixTable } from '../../components/attendance/AttendanceMatrixTable';
-import { formatCurrency, formatDate, getDayOfWeek, getAttendanceStatusLabel, getAvailableAttendanceYears } from '../../utils/formatters';
+import { formatCurrency, formatDate, getDayOfWeek, getAttendanceStatusLabel, getAvailableAttendanceYears, getDefaultLookupPeriod } from '../../utils/formatters';
 import { lookupService, lookupSecurity, LookupResult, CalculatedAttendanceSummary } from '../../services/lookupService';
 import { isSupabaseConfigured } from '../../lib/supabase';
 import { Employee, AttendanceRecord, PayrollRecord, LeaveBalance, EmployeeAttendanceMatrix } from '../../types';
@@ -86,24 +86,16 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
   });
 
   const [selectedMonth, setSelectedMonth] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('hr_last_imported_period');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.month) return parsed.month;
-      }
-    } catch { }
-    return 10;
+    const params = new URLSearchParams(location.search);
+    const mParam = parseInt(params.get('month') || '', 10);
+    if (mParam >= 1 && mParam <= 12) return mParam;
+    return getDefaultLookupPeriod().month;
   });
   const [selectedYear, setSelectedYear] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('hr_last_imported_period');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (parsed.year) return parsed.year;
-      }
-    } catch { }
-    return 2026;
+    const params = new URLSearchParams(location.search);
+    const yParam = parseInt(params.get('year') || '', 10);
+    if (yParam >= 2026) return yParam;
+    return getDefaultLookupPeriod().year;
   });
   const [attendanceSubTab, setAttendanceSubTab] = useState<'compact' | 'detailed'>('compact');
   const [tableFilter, setTableFilter] = useState<'all' | 'work' | 'ot' | 'leave'>('all');
@@ -155,41 +147,6 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
       if (pinTimerRef.current) clearInterval(pinTimerRef.current);
     };
   }, []);
-
-  // Tự động nhận diện kỳ có dữ liệu từ importedMatrices hoặc attendanceRecords (cho trình duyệt ẩn danh / máy mới)
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem('hr_last_imported_period');
-      if (saved) return;
-    } catch { }
-
-    const matList = Object.values(importedMatrices);
-    if (matList.length > 0) {
-      const first = matList[0];
-      if (first.month && first.year) {
-        setSelectedMonth(Number(first.month));
-        setSelectedYear(Number(first.year));
-        return;
-      }
-    }
-
-    if (attendanceRecords.length > 0) {
-      for (const r of attendanceRecords) {
-        if (r.date) {
-          const parts = r.date.split('-');
-          if (parts.length >= 2) {
-            const y = parseInt(parts[0], 10);
-            const m = parseInt(parts[1], 10);
-            if (m && y) {
-              setSelectedMonth(m);
-              setSelectedYear(y);
-              return;
-            }
-          }
-        }
-      }
-    }
-  }, [importedMatrices, attendanceRecords]);
 
   // Countdown timer cho lockout mã PIN
   useEffect(() => {

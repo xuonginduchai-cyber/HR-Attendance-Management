@@ -1182,11 +1182,12 @@ console.log('\n--- NHÓM 23: Đồng nhất kỳ công và dữ liệu giữa Qu
   const attManagementSrc = fs.readFileSync(path.join(__dirname, '../src/pages/admin/AttendanceManagementPage.tsx'), 'utf-8');
   const lookupPageSrc = fs.readFileSync(path.join(__dirname, '../src/pages/lookup/EmployeeLookupPage.tsx'), 'utf-8');
 
-  // 1. AttendanceManagementPage tự động đồng bộ kỳ khởi tạo từ hr_last_imported_period
+  // 1. AttendanceManagementPage tự động đồng bộ kỳ khởi tạo từ hr_last_imported_period;
+  //    EmployeeLookupPage tự động chọn tháng liền trước theo ngày hiện tại (getDefaultLookupPeriod)
   assert(
     attManagementSrc.includes("localStorage.getItem('hr_last_imported_period')") &&
-    lookupPageSrc.includes("localStorage.getItem('hr_last_imported_period')"),
-    'AttendanceManagementPage & EmployeeLookupPage: Đồng bộ khởi tạo kỳ công từ hr_last_imported_period'
+    lookupPageSrc.includes('getDefaultLookupPeriod()'),
+    'AttendanceManagementPage & EmployeeLookupPage: Quản lý công dùng hr_last_imported_period, Tra cứu tự động chọn tháng liền trước'
   );
 
   // 2. Tự động nhận diện kỳ có dữ liệu từ importedMatrices
