@@ -1,6 +1,10 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { LeaveBalance, EmployeeLeaveBalanceRecord } from '../types';
 
+// The legacy table is optional. Remember only a confirmed missing-table error
+// for scoped lookups in this tab, not the returned employee data.
+let scopedLegacyLeaveTableMissing = false;
+
 export const leaveService = {
   /**
    * Kiểm tra công thức tính số dư phép:
@@ -227,7 +231,7 @@ export const leaveService = {
     year?: number;
     employeeCode?: string;
   }): Promise<EmployeeLeaveBalanceRecord[]> {
-    if (!isSupabaseConfigured) return [];
+    if (!isSupabaseConfigured || (filters?.employeeCode && scopedLegacyLeaveTableMissing)) return [];
 
     try {
       let query = supabase
@@ -243,11 +247,16 @@ export const leaveService = {
         query = query.eq('month', filters.month);
       }
       if (filters?.employeeCode) {
-        query = query.ilike('employee_code', filters.employeeCode.trim());
+        // Escape ILIKE wildcards so a lookup never fetches other employee codes.
+        const code = filters.employeeCode.trim().replace(/[\\%_]/g, '\\$&');
+        query = query.ilike('employee_code', code);
       }
 
       const { data, error } = await query;
       if (error) {
+        if (filters?.employeeCode && ['42P01', 'PGRST205'].includes(error.code)) {
+          scopedLegacyLeaveTableMissing = true;
+        }
         console.warn('Truy vấn employee_leave_balances:', error.message);
         return [];
       }

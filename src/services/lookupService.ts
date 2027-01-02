@@ -1,3 +1,4 @@
+import { createSingleFlight } from '../utils/singleFlight';
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { decodeAttendanceNote } from './attendanceService';
 import { buildMatrixFromAttendanceDaily } from '../utils/excelParser';
@@ -73,7 +74,7 @@ const saveSecurityState = (state: SecurityState) => {
 };
 
 export const lookupSecurity = {
-  checkCanQuery(): { allowed: boolean; remainingLockoutSeconds?: number; message?: string } {
+  checkCanQuery(): { allowed: boolean; remainingLockoutSeconds?: number; retryAfterMs?: number; message?: string } {
     const state = getStoredSecurityState();
     const now = Date.now();
 
@@ -91,6 +92,7 @@ export const lookupSecurity = {
     if (now - state.lastRequestTime < MIN_COOLDOWN_MS) {
       return {
         allowed: false,
+        retryAfterMs: MIN_COOLDOWN_MS - (now - state.lastRequestTime),
         message: 'Thao tác quá nhanh, vui lòng chờ 1-2 giây trước khi bấm tra cứu tiếp.',
       };
     }
@@ -115,6 +117,13 @@ export const lookupSecurity = {
     saveSecurityState(state);
   },
 
+  // Network/quota errors are not evidence of guessing an invalid employee code.
+  recordTransportFailure() {
+    const state = getStoredSecurityState();
+    state.lastRequestTime = Date.now();
+    saveSecurityState(state);
+  },
+
   getFailedAttemptsCount(): number {
     return getStoredSecurityState().failedAttempts;
   },
@@ -129,16 +138,22 @@ export const lookupSecurity = {
   },
 };
 
+const lookupFlight = createSingleFlight<string, LookupResult>();
+type AvailablePeriod = { month: number; year: number };
+const periodsFlight = createSingleFlight<string, AvailablePeriod[]>();
+
 export const lookupService = {
   /**
    * Gọi RPC bảo mật 'lookup_employee_attendance' để tra cứu nhân viên
    * Không yêu cầu đăng nhập, đảm bảo không để lộ toàn bộ danh sách nhân viên
    */
-  async lookupEmployee(
+  lookupEmployee(
     employeeCode: string,
     month: number,
     year: number
   ): Promise<LookupResult> {
+    const code = employeeCode.trim().toUpperCase();
+    return lookupFlight(JSON.stringify([code, month, year]), async () => {
     // 1. Kiểm tra giới hạn truy vấn & chống dò mã
     const securityCheck = lookupSecurity.checkCanQuery();
     if (!securityCheck.allowed) {
@@ -164,7 +179,7 @@ export const lookupService = {
 
       if (error) {
         console.error('Lỗi khi gọi RPC tra cứu nhân sự:', error);
-        lookupSecurity.recordAttempt(false);
+        lookupSecurity.recordTransportFailure();
         return {
           success: false,
           message: error.message,
@@ -404,11 +419,53 @@ export const lookupService = {
       };
     } catch (err: any) {
       console.error('Lỗi ngoại lệ khi tra cứu:', err);
-      lookupSecurity.recordAttempt(false);
+      lookupSecurity.recordTransportFailure();
       return {
         success: false,
         message: err.message || 'Lỗi hệ thống khi tra cứu dữ liệu',
       };
     }
+    });
+  },
+
+  // Preserve the suggested-month buttons without downloading every employee's
+  // attendance/payroll. Only invoked if the requested month has no attendance.
+  getAvailablePeriods(employeeId: string): Promise<AvailablePeriod[]> {
+    return periodsFlight(employeeId, async () => {
+      const periods = new Map<string, AvailablePeriod>();
+      const add = (year: number, month: number) => {
+        if (Number.isInteger(year) && Number.isInteger(month) && month >= 1 && month <= 12)
+          periods.set(`${year}-${month}`, { year, month });
+      };
+      const pageSize = 1000;
+      // Separate paged projections, both scoped to the exact employee returned by the RPC.
+      const readDates = async () => {
+        for (let from = 0; ; from += pageSize) {
+          const { data, error } = await supabase.from('attendance_daily')
+            .select('date').eq('employee_id', employeeId)
+            .order('date', { ascending: false }).range(from, from + pageSize - 1);
+          if (error) throw error;
+          for (const row of data || []) {
+            const [year, month] = String(row.date || '').split('-').map(Number);
+            add(year, month);
+          }
+          if (!data || data.length < pageSize) break;
+        }
+      };
+      const readSummaries = async () => {
+        for (let from = 0; ; from += pageSize) {
+          const { data, error } = await supabase.from('attendance_summaries')
+            .select('month,year').eq('employee_id', employeeId)
+            .order('year', { ascending: false }).order('month', { ascending: false })
+            .range(from, from + pageSize - 1);
+          if (error) throw error;
+          for (const row of data || []) add(Number(row.year), Number(row.month));
+          if (!data || data.length < pageSize) break;
+        }
+      };
+      const results = await Promise.allSettled([readDates(), readSummaries()]);
+      if (results.every((r) => r.status === 'rejected')) throw new Error('Không tải được kỳ công');
+      return [...periods.values()].sort((a, b) => b.year - a.year || b.month - a.month);
+    });
   },
 };

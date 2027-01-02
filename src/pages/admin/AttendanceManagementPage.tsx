@@ -78,6 +78,7 @@ export const AttendanceManagementPage: React.FC = () => {
     deleteAttendanceByYear,
     importAttendanceData,
     fetchAttendanceByPeriod,
+    dataVersion,
     getAttendanceMatrix,
     getEmployeeById,
     getPayrollByEmployee,
@@ -196,7 +197,9 @@ export const AttendanceManagementPage: React.FC = () => {
     return () => {
       isMounted = false;
     };
-  }, [selectedMonth, selectedYear, fetchAttendanceByPeriod]);
+  // dataVersion changes only on a write; a successful read no longer triggers
+  // another read. Genuine imports/edits/deletes still refresh the selected period.
+  }, [selectedMonth, selectedYear, fetchAttendanceByPeriod, dataVersion]);
 
   // Filters nhật ký ngày
   const [selectedDate, setSelectedDate] = useState('2026-11-04');

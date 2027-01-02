@@ -1,6 +1,9 @@
 import { supabase, isSupabaseConfigured } from '../lib/supabase';
 import { AttendanceRecord } from '../types';
 
+// All fields consumed by mapRowToAttendanceRecord; do not download unused timestamps.
+const ATTENDANCE_COLUMNS = 'id,employee_id,date,check_in,check_out,status,work_hours,overtime_hours,late_minutes,early_minutes,note,leave_code,overtime_details';
+
 export interface AttendanceMetaInfo {
   leaveCode?: string;
   overtimeHours?: number;
@@ -97,7 +100,7 @@ export const attendanceService = {
     if (date) {
       const { data, error } = await supabase
         .from('attendance_daily')
-        .select('*')
+        .select(ATTENDANCE_COLUMNS)
         .eq('date', date)
         .order('date', { ascending: false });
       if (error) {
@@ -114,7 +117,7 @@ export const attendanceService = {
     while (true) {
       const { data, error } = await supabase
         .from('attendance_daily')
-        .select('*')
+        .select(ATTENDANCE_COLUMNS)
         .range(from, from + pageSize - 1)
         .order('date', { ascending: false })
         .order('employee_id', { ascending: true });
@@ -149,7 +152,7 @@ export const attendanceService = {
     while (true) {
       const { data, error } = await supabase
         .from('attendance_daily')
-        .select('*')
+        .select(ATTENDANCE_COLUMNS)
         .gte('date', startDate)
         .lte('date', endDate)
         .range(from, from + pageSize - 1)
@@ -186,7 +189,7 @@ export const attendanceService = {
 
     const { data, error } = await supabase
       .from('attendance_daily')
-      .select('*')
+      .select(ATTENDANCE_COLUMNS)
       .eq('employee_id', cleanId)
       .gte('date', startDate)
       .lte('date', endDate)

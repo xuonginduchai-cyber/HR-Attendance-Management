@@ -34,16 +34,17 @@ import {
   Moon,
   List,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
 import { useData, buildDailyRecordsFromMatrix } from '../../context/DataContext';
 import { Card } from '../../components/common/Card';
 import { Modal } from '../../components/common/Modal';
 import { AttendanceBadge, LeaveRequestBadge, PaymentStatusBadge } from '../../components/common/Badge';
 import { AttendanceMatrixTable } from '../../components/attendance/AttendanceMatrixTable';
 import { formatCurrency, formatDate, getDayOfWeek, getAttendanceStatusLabel, getAvailableAttendanceYears, getDefaultLookupPeriod } from '../../utils/formatters';
+import { payrollService } from '../../services/payrollService';
+import { leaveService } from '../../services/leaveService';
 import { lookupService, lookupSecurity, LookupResult, CalculatedAttendanceSummary } from '../../services/lookupService';
 import { isSupabaseConfigured } from '../../lib/supabase';
-import { Employee, AttendanceRecord, PayrollRecord, LeaveBalance, EmployeeAttendanceMatrix } from '../../types';
+import { Employee, AttendanceRecord, PayrollRecord, LeaveBalance, EmployeeAttendanceMatrix, EmployeeLeaveBalanceRecord } from '../../types';
 import { exportAttendanceToExcel } from '../../utils/exportAttendanceExcel';
 import { buildMatrixFromAttendanceDaily, isMatrixValidWithData } from '../../utils/excelParser';
 
@@ -55,7 +56,6 @@ interface EmployeeLookupPageProps {
 
 export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialCategory }) => {
   const location = useLocation();
-  const { isAuthenticated } = useAuth();
   const {
     getEmployeeById,
     getAttendanceByEmployee,
@@ -64,8 +64,6 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
     getEmployeeLeaveBalance,
     getAttendanceMatrix,
     getAvailablePeriodsForEmployee,
-    importedMatrices,
-    attendanceRecords,
     leaveRequests,
     verifyEmployeeSalaryPin,
     dataVersion,
@@ -109,7 +107,6 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
 
   // Anti-brute-force rate limiting state cho tìm kiếm mã NV
   const [remainingLockout, setRemainingLockout] = useState(0);
-  const timerRef = useRef<any>(null);
 
   // =========================================================================
   // BẢO MẬT TRA CỨU TIỀN LƯƠNG BẰNG MÃ PIN (Privacy & Anti-Brute-Force)
@@ -124,29 +121,18 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
   // Live RPC results from Supabase
   const [rpcResult, setRpcResult] = useState<LookupResult | null>(null);
 
-  // Kiểm tra trạng thái lockout khi load trang
+  // Update the countdown even when the lockout is first reached after mounting.
   useEffect(() => {
-    const checkLock = () => {
-      const sec = lookupSecurity.getRemainingLockoutSeconds();
-      setRemainingLockout(sec);
-      if (sec > 0 && !timerRef.current) {
-        timerRef.current = setInterval(() => {
-          const updated = lookupSecurity.getRemainingLockoutSeconds();
-          setRemainingLockout(updated);
-          if (updated <= 0 && timerRef.current) {
-            clearInterval(timerRef.current);
-            timerRef.current = null;
-          }
-        }, 1000);
-      }
-    };
-
-    checkLock();
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-      if (pinTimerRef.current) clearInterval(pinTimerRef.current);
-    };
+    setRemainingLockout(lookupSecurity.getRemainingLockoutSeconds());
+    return () => { if (pinTimerRef.current) clearInterval(pinTimerRef.current); };
   }, []);
+  useEffect(() => {
+    if (remainingLockout <= 0) return;
+    const timer = window.setInterval(() => {
+      setRemainingLockout(lookupSecurity.getRemainingLockoutSeconds());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [remainingLockout > 0]);
 
   // Countdown timer cho lockout mã PIN
   useEffect(() => {
@@ -164,135 +150,121 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
     }
   }, [pinLockoutSeconds]);
 
-  // Thực hiện tra cứu nhân viên (hỗ trợ kiểm tra cả Supabase và dữ liệu hệ thống cục bộ)
+  // One result is shared across the three tabs. Keep it only in React memory.
+  const resultKey = useRef('');
+  const sequence = useRef(0);
+  const activeKey = useRef('');
   const performSearch = async (
     empIdToSearch: string,
     overrideMonth?: number,
     overrideYear?: number,
-    overrideCategory?: LookupCategory
+    overrideCategory?: LookupCategory,
+    forceRefresh = false
   ) => {
-    const securityStatus = lookupSecurity.checkCanQuery();
-    if (!securityStatus.allowed) {
-      setSearchError(securityStatus.message || 'Hệ thống đang tạm khóa tính năng tra cứu.');
-      if (securityStatus.remainingLockoutSeconds) {
-        setRemainingLockout(securityStatus.remainingLockoutSeconds);
-      }
-      return;
-    }
-
-    setSearchError('');
-    setIsSearching(true);
-
     const trimmed = empIdToSearch.trim().toUpperCase();
     if (!trimmed) {
       setSearchError('Vui lòng nhập mã nhân viên (Ví dụ: NV001, S0076...)');
-      setIsSearching(false);
+      return;
+    }
+    const targetMonth = overrideMonth ?? selectedMonth;
+    const targetYear = overrideYear ?? selectedYear;
+    const key = JSON.stringify([trimmed, targetMonth, targetYear]);
+
+    // Category changes do not require re-downloading the same RPC response.
+    // An explicit submit (or mutation notification) always gets fresh data.
+    if (!forceRefresh && overrideCategory && resultKey.current === key && rpcResult?.success && !searchError) return;
+    if (activeKey.current === key) return;
+
+    let security = lookupSecurity.checkCanQuery();
+    const automatic = overrideMonth !== undefined || overrideYear !== undefined || forceRefresh;
+    if (!security.allowed && (!automatic || !security.retryAfterMs)) {
+      setSearchError(security.message || 'Hệ thống đang tạm khóa tính năng tra cứu.');
+      setRemainingLockout(lookupSecurity.getRemainingLockoutSeconds());
       return;
     }
 
-    // Nếu chuyển sang nhân viên khác, không tự động mở khóa lương của họ
+    const id = ++sequence.current;
+    activeKey.current = key;
+    resultKey.current = '';
+    setSearchError('');
+    setIsSearching(true);
     if (trimmed !== searchedEmployeeId) {
       setPinInput('');
       setPinError('');
     }
+    if (overrideMonth !== undefined) setSelectedMonth(targetMonth);
+    if (overrideYear !== undefined) setSelectedYear(targetYear);
 
-    // CHUẨN HÓA: Dùng đúng tháng & năm người dùng lựa chọn, tuyệt đối không tự ý nhảy tháng khác
-    const targetMonth = overrideMonth ?? selectedMonth;
-    const targetYear = overrideYear ?? selectedYear;
-    const targetCategory = overrideCategory ?? category;
-    if (overrideMonth !== undefined) setSelectedMonth(overrideMonth);
-    if (overrideYear !== undefined) setSelectedYear(overrideYear);
+    try {
+      // A month switch during the existing cooldown waits instead of issuing
+      // duplicate requests or replacing a correct result with a cooldown error.
+      while (!security.allowed && security.retryAfterMs) {
+        await new Promise<void>((resolve) => window.setTimeout(resolve, security.retryAfterMs! + 20));
+        if (id !== sequence.current) return;
+        security = lookupSecurity.checkCanQuery();
+      }
+      if (!security.allowed) {
+        if (id === sequence.current) setSearchError(security.message || 'Tra cứu tạm khóa.');
+        return;
+      }
 
-    // 1. Thử gọi Supabase RPC đúng kỳ tra cứu nếu có cấu hình
-    if (isSupabaseConfigured) {
-      try {
+      if (isSupabaseConfigured) {
         const res = await lookupService.lookupEmployee(trimmed, targetMonth, targetYear);
+        if (id !== sequence.current) return; // ignore responses from old employee/period
+        setSearchedEmployeeId(trimmed);
+        setHasSearched(true);
         if (res.success && res.employee) {
+          resultKey.current = key;
           setRpcResult(res);
-          setSearchedEmployeeId(trimmed);
-          setHasSearched(true);
-          setSearchError('');
-          setIsSearching(false);
-          setRemainingLockout(0);
-          lookupSecurity.recordAttempt(true);
-          return;
         } else {
-          // RPC trả về rõ ràng: Không tìm thấy nhân viên này trên Supabase (hoặc đã bị xóa)!
-          // Lập tức hiển thị không tìm thấy, tuyệt đối KHÔNG fallback sang mock data để hồi sinh nhân viên!
-          lookupSecurity.recordAttempt(false);
           setRpcResult(null);
-          setSearchedEmployeeId(trimmed);
-          setHasSearched(true);
-          setSearchError(
-            res.message ||
-            `Không có dữ liệu: Không tìm thấy nhân viên có mã "${trimmed}" trong danh mục quản lý công kỳ Tháng ${targetMonth}/${targetYear}.`
-          );
-          setIsSearching(false);
-          return;
+          setSearchError(res.message || 'Không tìm thấy thông tin nhân viên');
         }
-      } catch (err: any) {
-        console.warn('Lỗi gọi Supabase RPC, chuyển sang kiểm tra dữ liệu hệ thống cục bộ:', err);
-      }
-    }
-
-    // 2. Tra cứu cục bộ (chỉ khi offline / chưa cấu hình Supabase hoặc lỗi mạng)
-    const localEmp = getEmployeeById(trimmed);
-    if (localEmp) {
-      lookupSecurity.recordAttempt(true);
-      setRpcResult(null);
-      setSearchedEmployeeId(trimmed);
-      setHasSearched(true);
-      setSearchError('');
-      setRemainingLockout(0);
-    } else {
-      lookupSecurity.recordAttempt(false);
-      const currentLock = lookupSecurity.getRemainingLockoutSeconds();
-      if (currentLock > 0) {
-        setRemainingLockout(currentLock);
-        setSearchError(`Phát hiện nhiều lần nhập mã không tồn tại. Tạm khóa trong ${currentLock} giây.`);
+        // The service records each actual RPC attempt exactly once.
       } else {
-        setSearchError(`Không có dữ liệu: Không tìm thấy nhân viên có mã "${trimmed}" trong danh mục quản lý công kỳ Tháng ${targetMonth}/${targetYear}.`);
+        const localEmp = getEmployeeById(trimmed);
+        lookupSecurity.recordAttempt(Boolean(localEmp));
+        setRpcResult(null);
+        setSearchedEmployeeId(trimmed);
+        setHasSearched(true);
+        if (!localEmp) {
+          setSearchError(`Không có dữ liệu: Không tìm thấy nhân viên có mã "${trimmed}" trong danh mục quản lý công kỳ Tháng ${targetMonth}/${targetYear}.`);
+        }
       }
-      setHasSearched(true);
-      setSearchedEmployeeId(trimmed);
-      setRpcResult(null);
+    } catch (err: any) {
+      if (id === sequence.current) {
+        setRpcResult(null);
+        setSearchError(err?.message || 'Không thể tra cứu dữ liệu');
+      }
+    } finally {
+      if (id === sequence.current) {
+        activeKey.current = '';
+        setIsSearching(false);
+        setRemainingLockout(lookupSecurity.getRemainingLockoutSeconds());
+      }
     }
-    setIsSearching(false);
   };
 
-  // Tự động đồng bộ và cập nhật tra cứu ngay lập tức khi dữ liệu trong Quản lý công thay đổi hoặc bị xóa
+  // DataContext is the only cross-tab mutation listener. Ignore reads and
+  // coalesce multiple genuine changes; never auto-query for every storage key.
+  const currentSearch = useRef({ performSearch, hasSearched, searchedEmployeeId, selectedMonth, selectedYear });
+  currentSearch.current = { performSearch, hasSearched, searchedEmployeeId, selectedMonth, selectedYear };
   useEffect(() => {
-    if (hasSearched && searchedEmployeeId) {
-      performSearch(searchedEmployeeId, selectedMonth, selectedYear);
-    }
-  }, [dataVersion]);
-
-  // Lắng nghe thay đổi dữ liệu từ các tab hoặc cửa sổ khác trong thời gian thực
-  useEffect(() => {
-    let channel: BroadcastChannel | null = null;
-    try {
-      channel = new BroadcastChannel('hr_data_sync_channel');
-      channel.onmessage = () => {
-        if (hasSearched && searchedEmployeeId) {
-          performSearch(searchedEmployeeId, selectedMonth, selectedYear);
-        }
-      };
-    } catch { }
-
-    const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'hr_data_sync_trigger' || e.key?.startsWith('hr_')) {
-        if (hasSearched && searchedEmployeeId) {
-          performSearch(searchedEmployeeId, selectedMonth, selectedYear);
-        }
+    const current = currentSearch.current;
+    if (!current.hasSearched || !current.searchedEmployeeId) return;
+    let timer: number;
+    const refresh = () => {
+      if (activeKey.current) {
+        timer = window.setTimeout(refresh, 250);
+        return;
       }
+      const latest = currentSearch.current;
+      if (latest.hasSearched && latest.searchedEmployeeId)
+        void latest.performSearch(latest.searchedEmployeeId, latest.selectedMonth, latest.selectedYear, undefined, true);
     };
-    window.addEventListener('storage', handleStorage);
-
-    return () => {
-      channel?.close();
-      window.removeEventListener('storage', handleStorage);
-    };
-  }, [hasSearched, searchedEmployeeId, selectedMonth, selectedYear]);
+    timer = window.setTimeout(refresh, 250);
+    return () => window.clearTimeout(timer);
+  }, [dataVersion]);
 
   // Tự động tìm kiếm nếu đường link có tham số ?id= hoặc ?code= (ví dụ: /?id=NV001)
   useEffect(() => {
@@ -311,7 +283,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
   };
 
   // Xác định dữ liệu nhân viên mục tiêu (hỗ trợ cả Supabase RPC lẫn dữ liệu nạp từ Excel trong phiên)
-  const currentEmployee: Employee | undefined = searchError
+  const currentEmployee: Employee | undefined = searchError || isSearching
     ? undefined
     : (rpcResult?.employee || getEmployeeById(searchedEmployeeId));
 
@@ -352,8 +324,27 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
       ? rpcResult?.leaveBalance
       : (currentEmployee ? getLeaveBalanceByEmployee(currentEmployee.id, selectedYear) : undefined);
 
+  const [scopedLeave, setScopedLeave] = useState<{ employeeId: string; year: number; records: EmployeeLeaveBalanceRecord[] } | null>(null);
+  const rpcEmployeeId = rpcResult?.employee?.id;
+  useEffect(() => {
+    if (!rpcEmployeeId || category !== 'leave' || !isSupabaseConfigured) return;
+    let cancelled = false;
+    setScopedLeave(null);
+    // Optional legacy employee_leave_balances table. Existing databases without
+    // it continue using leave_balance returned by the same RPC.
+    leaveService.getEmployeeLeaveBalances({ employeeCode: rpcEmployeeId, year: selectedYear })
+      .then((records) => {
+        if (!cancelled) setScopedLeave({ employeeId: rpcEmployeeId, year: selectedYear, records });
+      }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [rpcEmployeeId, category, selectedYear, dataVersion]);
+
   const employeeLeaveBalanceRecord = currentEmployee
-    ? getEmployeeLeaveBalance(currentEmployee.id, selectedMonth, selectedYear)
+    ? rpcResult
+      ? (scopedLeave?.employeeId === currentEmployee.id && scopedLeave.year === selectedYear
+          ? scopedLeave.records.find((r) => r.month === selectedMonth) || scopedLeave.records[0]
+          : undefined) || (!leaveBalance ? getEmployeeLeaveBalance(currentEmployee.id, selectedMonth, selectedYear) : undefined)
+      : getEmployeeLeaveBalance(currentEmployee.id, selectedMonth, selectedYear)
     : undefined;
 
   const resolvedLeaveData = useMemo(() => {
@@ -432,6 +423,20 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
     isMatrixValidWithData(matrixData) ||
     (attendanceList && attendanceList.some((r) => (Number(r.workHours) || 0) > 0 || r.checkIn || (r.status && r.status !== 'weekend')))
   );
+
+  const [scopedPeriods, setScopedPeriods] = useState<{ employeeId: string; periods: Array<{ month: number; year: number }> } | null>(null);
+  useEffect(() => {
+    if (!rpcEmployeeId || category !== 'attendance' || hasAttendanceData || isSearching) return;
+    let cancelled = false;
+    lookupService.getAvailablePeriods(rpcEmployeeId)
+      .then((periods) => {
+        if (!cancelled) setScopedPeriods({ employeeId: rpcEmployeeId, periods });
+      }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [rpcEmployeeId, category, hasAttendanceData, isSearching, dataVersion]);
+
+  const getSuggestedPeriods = (employeeId: string) =>
+    scopedPeriods?.employeeId === employeeId ? scopedPeriods.periods : getAvailablePeriodsForEmployee(employeeId);
 
   // Tính toán các chỉ tiêu KPI công (Ưu tiên số liệu tính toán từ Ma trận chuẩn 100% file Excel)
   const calculatedSummary: CalculatedAttendanceSummary = useMemo(() => {
@@ -784,7 +789,11 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
       return;
     }
 
-    const check = verifyEmployeeSalaryPin(currentEmployee.id, pinInput);
+    const local = getEmployeeById(currentEmployee.id);
+    // Preserve the existing PIN rule without downloading the complete employee list.
+    const check = rpcResult
+      ? payrollService.verifySalaryPin({ ...currentEmployee, salaryPin: local?.salaryPin }, pinInput)
+      : verifyEmployeeSalaryPin(currentEmployee.id, pinInput);
     if (check.valid) {
       setUnlockedSalaryEmployees((prev) => new Set([...prev, currentEmployee.id]));
       setPinError('');
@@ -953,7 +962,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                       </label>
                       <select
                         value={selectedMonth}
-                        disabled={remainingLockout > 0}
+                        disabled={isSearching || remainingLockout > 0}
                         onChange={(e) => {
                           const m = Number(e.target.value);
                           setSelectedMonth(m);
@@ -976,7 +985,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                     </label>
                     <select
                       value={selectedYear}
-                      disabled={remainingLockout > 0}
+                      disabled={isSearching || remainingLockout > 0}
                       onChange={(e) => {
                         const y = Number(e.target.value);
                         setSelectedYear(y);
@@ -1052,7 +1061,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
               Mã nhân viên <strong>{searchedEmployeeId || employeeIdInput}</strong> không có dữ liệu chấm công trong danh mục quản lý công kỳ Tháng {selectedMonth}/{selectedYear}. Vui lòng kiểm tra lại mã nhân viên hoặc chọn kỳ công khác.
             </p>
             {currentEmployee && (() => {
-              const available = getAvailablePeriodsForEmployee(currentEmployee.id);
+              const available = getSuggestedPeriods(currentEmployee.id);
               if (available.length === 0) return null;
               return (
                 <div className="pt-2 text-xs">
@@ -1387,7 +1396,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                             Nhân viên <strong>{currentEmployee.fullName}</strong> ({currentEmployee.id}) chưa có dữ liệu chấm công cho Tháng {selectedMonth}/{selectedYear}.
                           </p>
                           {(() => {
-                            const available = getAvailablePeriodsForEmployee(currentEmployee.id);
+                            const available = getSuggestedPeriods(currentEmployee.id);
                             if (available.length === 0) return null;
                             return (
                               <div className="pt-2 text-xs">
@@ -1557,7 +1566,7 @@ export const EmployeeLookupPage: React.FC<EmployeeLookupPageProps> = ({ initialC
                             Nhân viên <strong>{currentEmployee.fullName}</strong> ({currentEmployee.id}) chưa có dữ liệu chấm công cho Tháng {selectedMonth}/{selectedYear}.
                           </p>
                           {(() => {
-                            const available = getAvailablePeriodsForEmployee(currentEmployee.id);
+                            const available = getSuggestedPeriods(currentEmployee.id);
                             if (available.length === 0) return null;
                             return (
                               <div className="pt-2 text-xs">

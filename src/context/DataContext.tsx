@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
   Employee,
   AttendanceRecord,
@@ -24,6 +24,7 @@ import {
   initialImportLogs,
   initialSettings,
 } from '../data/mockData';
+import { createSingleFlight } from '../utils/singleFlight';
 import { supabase, isSupabaseConfigured, checkSupabaseConnection } from '../lib/supabase';
 import { employeeService } from '../services/employeeService';
 import { attendanceService } from '../services/attendanceService';
@@ -190,7 +191,7 @@ export const buildDailyRecordsFromMatrix = (mat: EmployeeAttendanceMatrix): Atte
 
 const DataContext = createContext<DataContextType | undefined>(undefined);
 
-export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+export const DataProvider: React.FC<{ children: React.ReactNode; enableCloudLoad: boolean }> = ({ children, enableCloudLoad }) => {
   const [employees, setEmployees] = useState<Employee[]>(() => {
     try {
       const saved = localStorage.getItem('hr_employees') ?? sessionStorage.getItem('hr_employees');
@@ -300,58 +301,74 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [dataVersion, setDataVersion] = useState<number>(0);
 
-  // Phát thông báo thay đổi dữ liệu thời gian thực (hỗ trợ cả cùng tab lẫn đa tab)
+  // Notify only actual mutations, not read/cache hydration. Both transports carry
+  // the same event id so other tabs process a mutation once.
   const notifyDataChanged = useCallback((action: string, ids?: string[]) => {
     setDataVersion((v) => v + 1);
+    const timestamp = Date.now();
+    const eventId = `${timestamp}_${action}_${Math.random().toString(36).slice(2)}`;
     try {
       const channel = new BroadcastChannel('hr_data_sync_channel');
-      channel.postMessage({ action, ids, timestamp: Date.now() });
+      channel.postMessage({ action, ids, timestamp, eventId });
       channel.close();
     } catch {}
     try {
-      localStorage.setItem('hr_data_sync_trigger', `${Date.now()}_${action}`);
+      localStorage.setItem('hr_data_sync_trigger', JSON.stringify({ action, eventId }));
     } catch {}
   }, []);
 
-  // Lắng nghe thay đổi dữ liệu từ các tab hoặc cửa sổ khác
   useEffect(() => {
+    const seen = new Set<string>();
+    const readOnlyActions = new Set(['SYNC_SUPABASE', 'FETCH_PERIOD_ATTENDANCE']);
+    const restoreLocalState = () => {
+      try {
+        const rawEmps = localStorage.getItem('hr_employees');
+        if (rawEmps) setEmployees(JSON.parse(rawEmps));
+        const rawAtt = localStorage.getItem('hr_attendance_records');
+        if (rawAtt) setAttendanceRecords(JSON.parse(rawAtt));
+        const rawMat = localStorage.getItem('hr_imported_matrices');
+        if (rawMat) setImportedMatrices(JSON.parse(rawMat));
+        const rawPay = localStorage.getItem('hr_payroll_records');
+        if (rawPay) setPayrollRecords(JSON.parse(rawPay));
+        const rawLeave = localStorage.getItem('hr_leave_balances');
+        if (rawLeave) setLeaveBalances(JSON.parse(rawLeave));
+        const rawElb = localStorage.getItem('hr_employee_leave_balances');
+        if (rawElb) setEmployeeLeaveBalances(JSON.parse(rawElb));
+      } catch {}
+    };
+    const handleMutation = (eventId: string, action: string) => {
+      if (!eventId || readOnlyActions.has(action) || seen.has(eventId)) return;
+      seen.add(eventId);
+      if (seen.size > 100) seen.delete(seen.values().next().value!);
+      restoreLocalState();
+      setDataVersion((v) => v + 1);
+    };
     let channel: BroadcastChannel | null = null;
     try {
       channel = new BroadcastChannel('hr_data_sync_channel');
-      channel.onmessage = () => {
-        setDataVersion((v) => v + 1);
-        try {
-          const rawEmps = localStorage.getItem('hr_employees');
-          if (rawEmps) setEmployees(JSON.parse(rawEmps));
-          const rawAtt = localStorage.getItem('hr_attendance_records');
-          if (rawAtt) setAttendanceRecords(JSON.parse(rawAtt));
-          const rawMat = localStorage.getItem('hr_imported_matrices');
-          if (rawMat) setImportedMatrices(JSON.parse(rawMat));
-          const rawPay = localStorage.getItem('hr_payroll_records');
-          if (rawPay) setPayrollRecords(JSON.parse(rawPay));
-          const rawLeave = localStorage.getItem('hr_leave_balances');
-          if (rawLeave) setLeaveBalances(JSON.parse(rawLeave));
-          const rawElb = localStorage.getItem('hr_employee_leave_balances');
-          if (rawElb) setEmployeeLeaveBalances(JSON.parse(rawElb));
-        } catch {}
+      channel.onmessage = ({ data }) => {
+        if (data?.action) handleMutation(data.eventId || `${data.timestamp}_${data.action}`, data.action);
       };
     } catch {}
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === 'hr_data_sync_trigger' || e.key?.startsWith('hr_')) {
-        setDataVersion((v) => v + 1);
+      if (e.key === 'hr_data_sync_trigger' && e.newValue) {
         try {
-          const rawEmps = localStorage.getItem('hr_employees');
-          if (rawEmps) setEmployees(JSON.parse(rawEmps));
-          const rawAtt = localStorage.getItem('hr_attendance_records');
-          if (rawAtt) setAttendanceRecords(JSON.parse(rawAtt));
-          const rawMat = localStorage.getItem('hr_imported_matrices');
-          if (rawMat) setImportedMatrices(JSON.parse(rawMat));
-        } catch {}
+          const event = JSON.parse(e.newValue);
+          handleMutation(event.eventId, event.action);
+        } catch {
+          // Compatibility with an older tab still sending timestamp_ACTION.
+          const match = e.newValue.match(/^(\d+)_(.+)$/);
+          if (match) handleMutation(e.newValue, match[2]);
+        }
+      } else if (e.key?.startsWith('hr_')) {
+        // Keep the existing local fallback synchronized without causing an RPC
+        // for every localStorage key written by a bulk database read.
+        restoreLocalState();
+        if (!isSupabaseConfigured) setDataVersion((v) => v + 1);
       }
     };
     window.addEventListener('storage', handleStorage);
-
     return () => {
       channel?.close();
       window.removeEventListener('storage', handleStorage);
@@ -468,14 +485,23 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [attendanceRecords, importedMatrices]
   );
 
+  // Stable callback: changes to attendanceRecords must not retrigger the page's
+  // useEffect. Read the current state through refs and share concurrent requests.
+  const latestData = useRef({ employees, attendanceRecords });
+  latestData.current = { employees, attendanceRecords };
+  const periodFlight = useRef(createSingleFlight<string, AttendanceRecord[]>()).current;
+  const activeBulkLoad = useRef<Promise<void> | null>(null);
   const fetchAttendanceByPeriod = useCallback(
-    async (month: number, year: number): Promise<AttendanceRecord[]> => {
+    (month: number, year: number): Promise<AttendanceRecord[]> => periodFlight(`${year}-${month}`, async () => {
       if (!isSupabaseConfigured) {
         const prefix = `${year}-${String(month).padStart(2, '0')}`;
-        return attendanceRecords.filter((r) => r.date && r.date.startsWith(prefix));
+        return latestData.current.attendanceRecords.filter((r) => r.date && r.date.startsWith(prefix));
       }
 
       try {
+        // Do not let a concurrent initial bulk read overwrite a freshly fetched
+        // older month (the existing bulk service has a 35,000-row safety cap).
+        if (activeBulkLoad.current) await activeBulkLoad.current;
         const records = await attendanceService.getAttendanceByMonth(month, year);
         if (records && records.length > 0) {
           setAttendanceRecords((prev) => {
@@ -486,7 +512,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           });
 
           // Tự động xây dựng lại ma trận cho kỳ này
-          const empMap = new Map(employees.map((e) => [e.id.trim().toUpperCase(), e]));
+          const empMap = new Map(latestData.current.employees.map((e) => [e.id.trim().toUpperCase(), e]));
           const groups = new Map<string, AttendanceRecord[]>();
           records.forEach((r) => {
             const empId = r.employeeId.trim().toUpperCase();
@@ -515,16 +541,16 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
             return next;
           });
 
-          notifyDataChanged('FETCH_PERIOD_ATTENDANCE');
+          // A read is not a data mutation.
         }
         return records;
       } catch (err) {
         console.warn(`Lỗi tải dữ liệu chấm công Tháng ${month}/${year}:`, err);
         const prefix = `${year}-${String(month).padStart(2, '0')}`;
-        return attendanceRecords.filter((r) => r.date && r.date.startsWith(prefix));
+        return latestData.current.attendanceRecords.filter((r) => r.date && r.date.startsWith(prefix));
       }
-    },
-    [employees, attendanceRecords]
+    }),
+    [periodFlight]
   );
 
   const getAttendanceMatrix = useCallback(
@@ -662,7 +688,9 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [isLoadingFromDatabase, setIsLoadingFromDatabase] = useState(false);
 
   // Tải dữ liệu thật từ Supabase khi có kết nối
-  const loadSupabaseData = useCallback(async () => {
+  const fullLoadFlight = useRef(createSingleFlight<string, void>()).current;
+  const loadSupabaseData = useCallback(() => {
+    const request = fullLoadFlight('admin-data', async () => {
     if (!isSupabaseConfigured) {
       setIsDatabaseConnected(false);
       return;
@@ -723,7 +751,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ]).then(([lbRes, elbRes, empsRes]) => {
         const lbData = lbRes.status === 'fulfilled' ? lbRes.value : [];
         const elbData = elbRes.status === 'fulfilled' ? elbRes.value : [];
-        const currentEmps = (empsRes.status === 'fulfilled' && empsRes.value.length > 0) ? empsRes.value : employees;
+        const currentEmps = (empsRes.status === 'fulfilled' && empsRes.value.length > 0) ? empsRes.value : latestData.current.employees;
         const empMap = new Map(currentEmps.map((e) => [e.id.trim().toUpperCase(), e]));
 
         if (lbData.length > 0) {
@@ -764,7 +792,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
           saveToStorage('hr_attendance_records', dbAttendance);
 
           const currentEmps = await empPromise;
-          const activeEmps = currentEmps.length > 0 ? currentEmps : employees;
+          const activeEmps = currentEmps.length > 0 ? currentEmps : latestData.current.employees;
           const empMap = new Map(activeEmps.map((e) => [e.id.trim().toUpperCase(), e]));
 
           const groups = new Map<string, { empId: string; month: number; year: number; records: AttendanceRecord[] }>();
@@ -812,17 +840,22 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // Chờ toàn bộ các tiến trình hoàn tất
       await Promise.allSettled([empPromise, payrollPromise, importsPromise, leavePromise, attendancePromise]);
-      notifyDataChanged('SYNC_SUPABASE');
+      // Reading the database does not invalidate live lookup results.
     } catch (err) {
       console.warn('Lỗi đồng bộ dữ liệu với Supabase, tiếp tục dùng dữ liệu hiện tại:', err);
     } finally {
       setIsLoadingFromDatabase(false);
     }
-  }, []);
+    });
+    activeBulkLoad.current = request;
+    const clear = () => { if (activeBulkLoad.current === request) activeBulkLoad.current = null; };
+    void request.then(clear, clear);
+    return request;
+  }, [fullLoadFlight]);
 
   useEffect(() => {
-    loadSupabaseData();
-  }, [loadSupabaseData]);
+    if (enableCloudLoad) void loadSupabaseData();
+  }, [enableCloudLoad, loadSupabaseData]);
 
   const addEmployee = async (empData: Omit<Employee, 'id'> & { id?: string }): Promise<Employee> => {
     const nextNumber = employees.length + 1;
@@ -868,6 +901,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
     }
 
+    notifyDataChanged('CREATE_EMPLOYEE', [cleanId]);
     return newEmp;
   };
 
@@ -2044,6 +2078,7 @@ export const DataProvider: React.FC<{ children: React.ReactNode }> = ({ children
         console.warn('Lỗi cập nhật mã PIN trên Supabase:', err);
       }
     }
+    notifyDataChanged('UPDATE_SALARY_PIN', [employeeId]);
   };
 
   const verifyEmployeeSalaryPin = (
